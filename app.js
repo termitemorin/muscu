@@ -40,7 +40,7 @@ function load() {
 function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
-let ui = { tab: state.current ? 'jour' : 'jour', exo: null, calMonth: today().slice(0, 7), calSel: today(), openHist: null };
+let ui = { tab: state.current ? 'jour' : 'jour', exo: null, calMonth: today().slice(0, 7), calSel: today(), openHist: null, remote: null, blockView: null, histBlock: '' };
 
 // ---------- Blocs et planification
 const blockEnd = b => addDays(b.start, b.weeks * 7 - 1);
@@ -80,10 +80,20 @@ function parseProgram(text) {
       }))
     }));
   }
-  const out = []; let cur = null;
+  const out = []; let cur = null; const meta = {};
   for (const raw of text.split(/\r?\n/)) {
     let line = raw.trim().replace(/^(\d+[.)]\s+|[-*•]\s*)/, '').trim();
-    if (!line) continue;
+    if (!line || line.startsWith('//')) continue;
+    // Métadonnées du bloc : « nom: … », « debut: 2027-01-04 », « semaines: 8 »
+    const mm = !cur && line.match(/^(nom|name|bloc|d[ée]but|start|semaines|weeks)\s*[:=]\s*(.+)$/i);
+    if (mm) {
+      const k = norm(mm[1]), v = mm[2].trim();
+      if (['nom', 'name', 'bloc'].includes(k)) meta.name = v;
+      else if (['semaines', 'weeks'].includes(k)) meta.weeks = parseInt(v) || null;
+      else { const d = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/) || v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+        if (d) meta.start = d[1].length === 4 ? `${d[1]}-${pad(d[2])}-${pad(d[3])}` : `${d[3]}-${pad(d[2])}-${pad(d[1])}`; }
+      continue;
+    }
     const m = line.match(/^(.*?)[\s:–-]+(\d+)\s*[x×X*]\s*(\d+(?:\s*[-–à]\s*\d+)?)(.*)$/);
     if (m && m[1].replace(/[#\s]/g, '')) {
       if (!cur) { cur = { id: uid(), name: 'Séance ' + (out.length + 1), weekday: null, exercises: [] }; out.push(cur); }
@@ -101,7 +111,56 @@ function parseProgram(text) {
       out.push(cur);
     }
   }
-  return out.filter(s => s.exercises.length);
+  const res = out.filter(s => s.exercises.length); res.meta = meta;
+  return res;
+}
+// Début par défaut d'un nouveau bloc : le lendemain de la fin du dernier bloc, sinon lundi prochain
+function defaultStart() {
+  const ends = state.blocks.map(blockEnd).sort(); const last = ends[ends.length - 1];
+  return last && last >= today() ? addDays(last, 1) : nextMonday();
+}
+function workoutsInBlock(b) {
+  return state.workouts.filter(w => w.blockId ? w.blockId === b.id : (b.start <= w.date && w.date <= blockEnd(b)));
+}
+// Dépôt GitHub qui héberge l'app (ex. termitemorin.github.io/muscu -> termitemorin/muscu)
+function repoInfo() {
+  const h = location.hostname;
+  if (h.endsWith('.github.io')) return { owner: h.split('.')[0], repo: location.pathname.split('/').filter(Boolean)[0] || h };
+  return { owner: 'termitemorin', repo: 'muscu' };
+}
+async function loadRemote() {
+  const { owner, repo } = repoInfo();
+  ui.remote = 'loading'; render();
+  try {
+    const r = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/programmes?ref=main&t=${Date.now()}`, { cache: 'no-store' });
+    if (r.status === 404) throw new Error('Le dossier « programmes » est introuvable dans ton dépôt.');
+    if (!r.ok) throw new Error(`GitHub a répondu ${r.status}. Réessaie dans quelques minutes.`);
+    const list = (await r.json()).filter(f => f.type === 'file' && /\.txt$/i.test(f.name));
+    const files = await Promise.all(list.map(async f => {
+      const text = await (await fetch(f.download_url, { cache: 'no-store' })).text();
+      let sessions = []; try { sessions = parseProgram(text); } catch {}
+      return { name: f.name, sha: f.sha, text, sessions, meta: sessions.meta || {} };
+    }));
+    ui.remote = { files: files.sort((a, b) => a.name.localeCompare(b.name)) };
+  } catch (err) { ui.remote = { error: err.message || 'Connexion impossible.' }; }
+  render();
+}
+function importBlock(sessions, opts) {
+  const m = sessions.meta || {};
+  const existing = opts.source && state.blocks.find(b => b.source === opts.source);
+  if (existing) {
+    // Mise à jour d'un bloc déjà importé : on garde son id (et l'historique lié) et les ids des séances de même nom
+    for (const s of sessions) { const old = existing.sessions.find(o => norm(o.name) === norm(s.name)); if (old) s.id = old.id; }
+    Object.assign(existing, { name: m.name || existing.name, start: m.start || existing.start, weeks: m.weeks || existing.weeks, sessions, sha: opts.sha });
+    save(); return existing;
+  }
+  const b = { id: uid(), name: opts.name || m.name || `Bloc ${state.blocks.length + 1}`, start: opts.start || m.start || defaultStart(),
+    weeks: Math.max(1, opts.weeks || m.weeks || 4), sessions, source: opts.source || null, sha: opts.sha || null };
+  state.blocks.push(b); save(); return b;
+}
+function importedToast(sessions) {
+  const unassigned = sessions.filter(s => s.weekday == null).length;
+  toast(`${sessions.length} séance(s) importée(s)` + (unassigned ? ` · assigne un jour aux ${unassigned} séance(s) sans jour` : ' ✓'));
 }
 
 const AI_PROMPT = `Convertis mon programme d'entraînement dans ce format exact, sans autre texte :
@@ -318,9 +377,14 @@ function workoutCard(w, open) {
 
 function viewHistory() {
   if (!state.workouts.length) return `<h1>Historique</h1><div class="empty">Aucune séance enregistrée pour l'instant.</div>`;
-  const ws = [...state.workouts].reverse();
+  const blocks = [...state.blocks].sort((a, b) => b.start.localeCompare(a.start)).filter(b => workoutsInBlock(b).length);
+  const fb = blocks.find(b => b.id === ui.histBlock);
+  const ws = [...(fb ? workoutsInBlock(fb) : state.workouts)].reverse();
   const last7 = state.workouts.filter(w => daysBetween(w.date, today()) < 7).length;
-  return `<h1>Historique</h1><p class="muted">${state.workouts.length} séances au total · ${last7} ces 7 derniers jours</p>`
+  const chips = blocks.length ? `<div class="row wrap" style="margin-bottom:6px">${[{ id: '', name: 'Tout' }, ...blocks].map(b =>
+    `<button class="btn small ${ui.histBlock === b.id ? 'primary' : ''}" data-action="hist-block" data-block="${b.id}">${esc(b.name)}</button>`).join('')}</div>` : '';
+  return `<h1>Historique</h1><p class="muted">${state.workouts.length} séances au total · ${last7} ces 7 derniers jours</p>` + chips
+    + (fb ? `<button class="btn ghost" data-action="block-view" data-block="${fb.id}">📊 Voir le bilan de ${esc(fb.name)}</button>` : '')
     + ws.map(w => workoutCard(w, ui.openHist === w.id)).join('');
 }
 
@@ -382,8 +446,59 @@ function viewExercise() {
     <div class="card"><table class="tbl">${[...s].reverse().map(x => `<tr><td class="small">${fmtDate(x.date)}</td><td class="small">${setsStr(x.sets)}</td><td class="small" style="text-align:right">${fmt(round25(x.best))}</td></tr>`).join('')}</table></div>`;
 }
 
+function viewRemote() {
+  const r = ui.remote;
+  let h = `<div class="card"><p class="small muted">Dépose tes programmes en fichiers <code>.txt</code> dans le dossier <code>programmes</code> de ton dépôt GitHub (depuis ton ordi, ou demande à Claude), puis charge-les ici.</p>`;
+  if (r === 'loading') h += `<p class="muted">Chargement…</p>`;
+  else if (r && r.error) h += `<p class="down small">${esc(r.error)}</p>`;
+  else if (r && r.files) {
+    if (!r.files.length) h += `<p class="muted small">Aucun fichier .txt dans le dossier programmes.</p>`;
+    for (const f of r.files) {
+      const b = state.blocks.find(b => b.source === f.name);
+      const status = !b ? '' : b.sha === f.sha ? '<span class="pill good">Importé ✓</span>' : '<span class="pill accent">Modifié</span>';
+      h += `<div class="list-item"><div class="grow"><b>${esc(f.meta.name || f.name.replace(/\.txt$/i, ''))}</b> ${status}<br>
+        <span class="muted small">${f.sessions.length} séance(s)${f.meta.weeks ? ` · ${f.meta.weeks} sem.` : ''}${f.meta.start ? ` · début ${fmtDate(f.meta.start)}` : ''}</span></div>
+        ${!b ? `<button class="btn small primary" data-action="remote-import" data-name="${esc(f.name)}">Importer</button>`
+          : b.sha !== f.sha ? `<button class="btn small" data-action="remote-import" data-name="${esc(f.name)}">Mettre à jour</button>` : ''}</div>`;
+    }
+  }
+  return h + `<button class="btn block" data-action="remote-list">${r && r.files ? '↻ Actualiser' : 'Charger un programme'}</button></div>`;
+}
+
+function viewBlock(b) {
+  const u = state.unit; const t = today(); const ws = workoutsInBlock(b);
+  const until = t < blockEnd(b) ? t : blockEnd(b);
+  let planned = 0;
+  for (let d = b.start; d <= until; d = addDays(d, 1)) if (b.sessions.some(s => s.weekday === wd(d))) planned++;
+  // Progression par exercice dans le bloc : 1re séance vs meilleure séance
+  const ex = new Map();
+  for (const w of ws) for (const e of w.exercises) {
+    const best = Math.max(0, ...e.sets.map(s => e1rm(s.weight, s.reps))); if (!best) continue;
+    const k = norm(e.name); const x = ex.get(k) || { name: e.name, first: best, last: best, best: 0, n: 0 };
+    x.last = best; x.best = Math.max(x.best, best); x.n++; ex.set(k, x);
+  }
+  let h = `<button class="btn ghost" data-action="block-back">‹ Programme</button><h1>${esc(b.name)}</h1>
+    <p class="muted">Du ${fmtDate(b.start, { day: 'numeric', month: 'long', year: 'numeric' })} au ${fmtDate(blockEnd(b), { day: 'numeric', month: 'long', year: 'numeric' })} · ${b.weeks} semaines</p>
+    <div class="row"><div class="card grow"><div class="muted small">Séances faites</div><div class="big">${ws.length}${planned ? `<span class="muted" style="font-size:16px"> / ${planned} prévues</span>` : ''}</div></div>
+    <div class="card grow"><div class="muted small">Assiduité</div><div class="big">${planned ? Math.round(100 * Math.min(1, ws.length / planned)) + ' %' : '—'}</div></div></div>`;
+  if (ex.size) {
+    h += `<h2>Progression dans le bloc</h2><div class="card"><table class="tbl"><tr><th>Exercice</th><th>Début</th><th>Meilleur</th><th></th></tr>`;
+    for (const x of ex.values()) {
+      const pct = x.first ? (x.best / x.first - 1) * 100 : 0;
+      h += `<tr data-action="exo" data-name="${esc(x.name)}"><td>${esc(x.name)}</td><td>${fmt(round25(x.first))}</td><td><b>${fmt(round25(x.best))}</b></td>
+        <td class="small ${pct > 0.5 ? 'up' : 'muted'}">${pct > 0.5 ? '+' + Math.round(pct) + ' %' : '='}</td></tr>`;
+    }
+    h += `</table><p class="muted small">1RM estimé en ${u}. Touche un exercice pour son graphique.</p></div>`;
+  }
+  h += `<h2>Séances du bloc</h2>` + (ws.length ? [...ws].reverse().map(w => workoutCard(w, ui.openHist === w.id)).join('') : `<p class="muted">Aucune séance enregistrée dans ce bloc.</p>`);
+  return h;
+}
+
 function viewProgramme() {
-  let h = `<h1>Programme</h1>`;
+  const bv = ui.blockView && state.blocks.find(b => b.id === ui.blockView);
+  if (bv) return viewBlock(bv);
+  ui.blockView = null;
+  let h = `<h1>Programme</h1><h2>Charger un programme</h2>` + viewRemote();
   const t = today();
   if (state.blocks.length) {
     h += `<h2>Mes blocs</h2>`;
@@ -400,11 +515,12 @@ function viewProgramme() {
           <select style="width:120px;margin-left:8px" data-sf="weekday" data-block="${b.id}" data-session="${s.id}">
             <option value="">—</option>${DAYS.map((d, i) => `<option value="${i}" ${s.weekday === i ? 'selected' : ''}>${d}</option>`).join('')}
           </select></div>`).join('')}
-        <button class="btn danger small" data-action="del-block" data-block="${b.id}">Supprimer ce bloc</button>
+        <div class="row between"><button class="btn small" data-action="block-view" data-block="${b.id}">📊 Bilan du bloc (${workoutsInBlock(b).length} séances)</button>
+        <button class="btn danger small" data-action="del-block" data-block="${b.id}">Supprimer</button></div>
       </div>`;
     }
   }
-  h += `<h2>${state.blocks.length ? 'Nouveau bloc' : 'Importer mon programme'}</h2>
+  h += `<h2>${state.blocks.length ? 'Ou coller un nouveau bloc' : 'Ou coller mon programme'}</h2>
     <div class="card">
       <p class="small muted">Colle ton programme : une ligne « # Jour - Nom » par séance, puis une ligne par exercice avec séries x reps.</p>
       <pre># Lundi - Haut du corps
@@ -420,7 +536,7 @@ Soulevé de terre roumain 3x8</pre>
       <textarea id="imp-text" placeholder="Colle ton programme ici…"></textarea>
       <button class="btn small" data-action="paste">Coller depuis le presse-papiers</button>
       <label>Nom du bloc</label><input id="imp-name" value="Bloc ${state.blocks.length + 1}">
-      <div class="row"><div class="grow"><label>Début</label><input id="imp-start" type="date" value="${nextMonday()}"></div>
+      <div class="row"><div class="grow"><label>Début</label><input id="imp-start" type="date" value="${defaultStart()}"></div>
         <div style="width:110px"><label>Semaines</label><input id="imp-weeks" type="number" inputmode="numeric" value="4" min="1" max="52"></div></div>
       <button class="btn primary block" data-action="import">Créer le bloc</button>
     </div>
@@ -447,7 +563,7 @@ function toast(msg) {
 
 document.addEventListener('click', async e => {
   const tabBtn = e.target.closest('.tab');
-  if (tabBtn) { ui.tab = tabBtn.dataset.tab; if (ui.tab === 'progres') ui.exo = null; render(); window.scrollTo(0, 0); return; }
+  if (tabBtn) { ui.tab = tabBtn.dataset.tab; if (ui.tab === 'progres') ui.exo = null; if (ui.tab === 'programme') ui.blockView = null; render(); window.scrollTo(0, 0); return; }
   const a = e.target.closest('[data-action]'); if (!a) return;
   const d = a.dataset; const c = state.current;
   switch (d.action) {
@@ -482,9 +598,9 @@ document.addEventListener('click', async e => {
       ui.calMonth = iso(nd).slice(0, 7); render(); break;
     }
     case 'cal-day': ui.calSel = d.date; render(); break;
-    case 'hist-toggle': if (ui.tab === 'historique') { ui.openHist = ui.openHist === d.id ? null : d.id; render(); } break;
+    case 'hist-toggle': if (ui.tab !== 'calendrier') { ui.openHist = ui.openHist === d.id ? null : d.id; render(); } break;
     case 'del-workout': if (confirm('Supprimer cette séance de l\'historique ?')) { state.workouts = state.workouts.filter(w => w.id !== d.id); save(); render(); } break;
-    case 'exo': ui.exo = d.name; render(); window.scrollTo(0, 0); break;
+    case 'exo': ui.exo = d.name; ui.tab = 'progres'; render(); window.scrollTo(0, 0); break;
     case 'exo-back': ui.exo = null; render(); break;
     case 'del-block': if (confirm('Supprimer ce bloc ? Les séances déjà faites restent dans l\'historique.')) { state.blocks = state.blocks.filter(b => b.id !== d.block); save(); render(); } break;
     case 'paste': try { $('#imp-text').value = await navigator.clipboard.readText(); } catch { toast('Colle le texte directement dans la zone (appui long › Coller).'); } break;
@@ -493,12 +609,19 @@ document.addEventListener('click', async e => {
       let sessions;
       try { sessions = parseProgram($('#imp-text').value); } catch { toast('Format non reconnu.'); break; }
       if (!sessions.length) { toast('Aucun exercice trouvé. Vérifie le format (ex. « Squat 4x8 »).'); break; }
-      const b = { id: uid(), name: $('#imp-name').value.trim() || 'Bloc', start: $('#imp-start').value || nextMonday(), weeks: Math.max(1, parseInt($('#imp-weeks').value) || 4), sessions };
-      state.blocks.push(b); save();
-      const unassigned = sessions.filter(s => s.weekday == null).length;
-      toast(`${sessions.length} séance(s) importée(s)` + (unassigned ? ` · assigne un jour aux ${unassigned} séance(s) sans jour` : ' ✓'));
-      render(); window.scrollTo(0, 0); break;
+      importBlock(sessions, { name: $('#imp-name').value.trim(), start: $('#imp-start').value, weeks: parseInt($('#imp-weeks').value) });
+      importedToast(sessions); render(); window.scrollTo(0, 0); break;
     }
+    case 'remote-list': loadRemote(); break;
+    case 'remote-import': {
+      const f = ui.remote && ui.remote.files && ui.remote.files.find(f => f.name === d.name); if (!f) break;
+      const sessions = parseProgram(f.text);
+      if (!sessions.length) { toast('Aucun exercice trouvé dans ce fichier.'); break; }
+      importBlock(sessions, { source: f.name, sha: f.sha }); importedToast(sessions); render(); window.scrollTo(0, 0); break;
+    }
+    case 'block-view': ui.blockView = d.block; ui.tab = 'programme'; render(); window.scrollTo(0, 0); break;
+    case 'block-back': ui.blockView = null; render(); break;
+    case 'hist-block': ui.histBlock = d.block; render(); break;
     case 'export': {
       const blob = new Blob([JSON.stringify({ app: 'muscu', version: 1, exportedAt: new Date().toISOString(), ...state, current: null }, null, 1)], { type: 'application/json' });
       const file = new File([blob], `muscu-sauvegarde-${today()}.json`, { type: 'application/json' });
