@@ -4,6 +4,7 @@
 // ---------- Utilitaires
 const $ = (s, el = document) => el.querySelector(s);
 const KEY = 'muscu-v1';
+const APP_VERSION = 'v6';
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36);
 const norm = s => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -655,7 +656,7 @@ Soulevé de terre roumain 3x8</pre>
         <div style="width:110px"><label>Semaines</label><input id="imp-weeks" type="number" inputmode="numeric" value="4" min="1" max="52"></div></div>
       <button class="btn primary block" data-action="import">Créer le bloc</button>
     </div>
-    <p class="muted small" style="text-align:center">Tes 1RM, réglages et sauvegardes sont dans l'onglet Profil.</p>`;
+    <p class="muted small" style="text-align:center">Tes 1RM, réglages et sauvegardes sont dans l'onglet Profil. · Muscu ${APP_VERSION}</p>`;
   return h;
 }
 
@@ -687,7 +688,7 @@ function viewProfil() {
       <label for="imp-file" class="btn block" style="text-align:center;color:var(--text);font-size:16px">Restaurer une sauvegarde</label>
       <input id="imp-file" type="file" accept="application/json,.json" class="hidden">
     </div>
-    <p class="muted small" style="text-align:center">Muscu · ${state.workouts.length} séances enregistrées</p>`;
+    <p class="muted small" style="text-align:center">Muscu ${APP_VERSION} · ${state.workouts.length} séances enregistrées</p>`;
   return h;
 }
 function setMax(name, value) {
