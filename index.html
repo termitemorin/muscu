@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f1115">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Muscu">
+  <title>Muscu</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="icon" href="icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="main"></main>
+  <div id="timer" class="timer hidden"></div>
+  <div id="toast" class="toast hidden"></div>
+  <nav class="tabs">
+    <button class="tab" data-tab="jour"><span class="ico">🏋️</span>Séance</button>
+    <button class="tab" data-tab="calendrier"><span class="ico">📅</span>Calendrier</button>
+    <button class="tab" data-tab="progres"><span class="ico">📈</span>Progrès</button>
+    <button class="tab" data-tab="historique"><span class="ico">🗂️</span>Historique</button>
+    <button class="tab" data-tab="programme"><span class="ico">⚙️</span>Programme</button>
+  </nav>
+  <script src="app.js"></script>
+</body>
+</html>
