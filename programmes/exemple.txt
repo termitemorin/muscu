@@ -2,12 +2,12 @@ nom: Exemple - à remplacer
 semaines: 8
 
 # Lundi - Haut du corps
-Développé couché 4x6-8 @ 80
+Développé couché 4x6-8 @ 80 (repos 2 min)
 Rowing barre 4x8
 Développé militaire 3x8-10
 Élévations latérales 3x12-15 (repos 60 s)
 
 # Jeudi - Bas du corps
-Squat 4x5
+Squat 4x5 (repos 3 min)
 Soulevé de terre roumain 3x8
 Fentes bulgares 3x10

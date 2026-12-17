@@ -76,7 +76,7 @@ function parseProgram(text) {
       weekday: s.jour != null ? (typeof s.jour === 'number' ? s.jour : dayFromText(s.jour)) : dayFromText(s.nom || s.name || ''),
       exercises: (s.exercices || s.exercises || []).map(e => ({
         name: e.nom || e.name, sets: parseInt(e.series || e.sets) || 3, reps: String(e.reps || '10'),
-        weight: num(e.poids ?? e.weight), note: e.note || ''
+        weight: num(e.poids ?? e.weight), note: e.note || '', rest: num(e.repos ?? e.rest) ?? parseRest(e.note)
       }))
     }));
   }
@@ -101,7 +101,7 @@ function parseProgram(text) {
       const wm = rest.match(/@\s*([\d.,]+)/);
       const note = rest.replace(/@\s*[\d.,]+\s*(kg|lbs?|livres)?/i, '').replace(/^\s*(reps?|rép\.?|répétitions)\b/i, '')
         .replace(/[()[\]]/g, '').replace(/^[\s,;–-]+/, '').trim();
-      cur.exercises.push({ name: m[1].replace(/[:–-]+$/, '').trim(), sets: parseInt(m[2]), reps: m[3].replace(/\s/g, '').replace('à', '-').replace('–', '-'), weight: wm ? num(wm[1]) : null, note });
+      cur.exercises.push({ name: m[1].replace(/[:–-]+$/, '').trim(), sets: parseInt(m[2]), reps: m[3].replace(/\s/g, '').replace('à', '-').replace('–', '-'), weight: wm ? num(wm[1]) : null, note, rest: parseRest(note) });
     } else {
       const full = line.replace(/^#+\s*/, '').replace(/:\s*$/, '').trim();
       const weekday = dayFromText(full);
@@ -167,12 +167,22 @@ const AI_PROMPT = `Convertis mon programme d'entraînement dans ce format exact,
 
 # Lundi - Nom de la séance
 Nom de l'exercice 4x8
-Nom de l'exercice 3x10-12 @ 40 (note optionnelle)
+Nom de l'exercice 3x10-12 @ 40 (repos 90 s, note optionnelle)
 
-Règles : une ligne "# Jour - Nom" par séance (jour de la semaine en français), puis une ligne par exercice avec séries x répétitions. "@ 40" = poids de départ en kg (optionnel). Parenthèses = note (tempo, repos, etc.).
+Règles : une ligne "# Jour - Nom" par séance (jour de la semaine en français), puis une ligne par exercice avec séries x répétitions. "@ 40" = poids de départ en kg (optionnel). Parenthèses = note ; écris le temps de repos sous la forme « repos 90 s » ou « repos 2 min » pour régler le minuteur.
 
 Mon programme :
 `;
+
+// Temps de repos lu dans la note : « repos 90 s », « repos 2 min », « repos 1:30 », « repos 1min30 », « repos 2' »
+function parseRest(note) {
+  const m = String(note || '').match(/repos\s*:?\s*(\d+)\s*(?:(:|min|mn|m|')\s*(\d{1,2})?|(s|sec|secondes?|"))?/i);
+  if (!m) return null;
+  const a = parseInt(m[1]);
+  if (m[2]) return a * 60 + (parseInt(m[3]) || 0);
+  return a <= 10 && !m[4] ? a * 60 : a; // « repos 3 » = 3 min
+}
+const fmtRest = s => s >= 60 ? `${Math.floor(s / 60)} min${s % 60 ? ' ' + pad(s % 60) : ''}` : `${s} s`;
 
 // ---------- Historique et statistiques
 function exerciseSessions(name) {
@@ -215,7 +225,7 @@ function startWorkout(sessionRef, date) {
 function newExercise(e) {
   const last = lastPerf(e.name);
   const n = e.sets || (last ? last.sets.length : 3);
-  return { name: e.name, target: e.sets ? `${e.sets}×${e.reps}` : '', reps: e.reps || '', tw: e.weight ?? null, note: e.note || '',
+  return { name: e.name, target: e.sets ? `${e.sets}×${e.reps}` : '', reps: e.reps || '', tw: e.weight ?? null, note: e.note || '', rest: e.rest ?? parseRest(e.note),
     sets: Array.from({ length: n }, () => ({ weight: null, reps: null, done: false })) };
 }
 function placeholders(ex, j) {
@@ -313,10 +323,10 @@ function viewWorkout() {
     const last = lastPerf(ex.name); const best = bestE1(ex.name);
     const todayBest = Math.max(0, ...ex.sets.filter(s => s.done).map(s => e1rm(s.weight || 0, s.reps || 0)));
     h += `<div class="card" id="ex-${i}">
-      <div class="ex-head"><h3>${esc(ex.name)}</h3>${ex.target ? `<span class="pill">${esc(ex.target)}${ex.tw ? ' @ ' + fmt(ex.tw) : ''}</span>` : ''}</div>
-      ${ex.note ? `<p class="muted small">${esc(ex.note)}</p>` : ''}
+      <div class="ex-head"><h3>${esc(ex.name)}</h3><span class="row">${ex.target ? `<span class="pill">${esc(ex.target)}${ex.tw ? ' @ ' + fmt(ex.tw) : ''}</span>` : ''}${ex.rest ? `<span class="pill">⏱️ ${fmtRest(ex.rest)}</span>` : ''}</span></div>
+      ${(() => { const n = ex.rest ? ex.note.replace(/repos\s*:?\s*\d+\s*(:\s*\d+|min\s*\d*|mn|m|'|s|sec|secondes?|")?/i, '').replace(/^[\s,;–-]+|[\s,;–-]+$/g, '') : ex.note; return n ? `<p class="muted small">${esc(n)}</p>` : ''; })()}
       <div class="last">${last ? `Dernière fois (${fmtDate(last.date)}) : ${setsStr(last.sets)}` : 'Première fois 🎉'}</div>
-      <div class="e1">${best ? `1RM estimé record : ${fmt(round25(best))} ${u}` : ''}${todayBest ? ` · aujourd'hui : <b>${fmt(round25(todayBest))} ${u}</b>${todayBest > best + 0.01 && best ? ' 🔥' : ''}` : ''}</div>
+      <div class="e1">${best ? `1RM estimé record : ${fmt(round25(best))} ${u}` : ''}${todayBest ? `${best ? ' · ' : ''}aujourd'hui : <b>${fmt(round25(todayBest))} ${u}</b>${todayBest > best + 0.01 && best ? ' 🔥' : ''}` : ''}</div>
       <table class="sets"><tr><th>#</th><th>Poids (${u})</th><th>Reps</th><th></th></tr>
       ${ex.sets.map((s, j) => { const p = placeholders(ex, j); return `<tr class="${s.done ? 'done' : ''}">
         <td class="n">${j + 1}</td>
@@ -576,7 +586,7 @@ document.addEventListener('click', async e => {
         const p = placeholders(ex, +d.set);
         if (s.weight == null && p.w != null) s.weight = p.w;
         if (s.reps == null && p.r != null) s.reps = p.r;
-        s.done = true; startTimer(state.rest);
+        s.done = true; startTimer(ex.rest || state.rest);
       } else s.done = false;
       save(); render(); break;
     }
