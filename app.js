@@ -31,12 +31,13 @@ const fmtDate = (s, opts = { weekday: 'short', day: 'numeric', month: 'short' })
 const daysBetween = (a, b) => Math.round((parseISO(b) - parseISO(a)) / 86400000);
 
 // ---------- État
-const DEFAULT = { blocks: [], workouts: [], current: null, unit: 'kg', rest: 90, timerEnd: null };
+const DEFAULT = { blocks: [], workouts: [], current: null, unit: 'kg', rest: 90, timerEnd: null, profile: { maxes: {} } };
 let state = load();
 function load() {
-  try { return Object.assign({}, DEFAULT, JSON.parse(localStorage.getItem(KEY) || '{}')); }
+  try { const st = Object.assign({}, DEFAULT, JSON.parse(localStorage.getItem(KEY) || '{}')); st.profile = st.profile && st.profile.maxes ? st.profile : { maxes: {} }; return st; }
   catch { return { ...DEFAULT }; }
 }
+function maxFor(name) { const m = state.profile && state.profile.maxes[norm(name)]; return m && m.value > 0 ? m : null; }
 function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
@@ -108,14 +109,33 @@ function parseProgram(text) {
         cardio: /treadmill|tapis|bike|v[ée]lo|rameur|rower|elliptique|elliptical|run|course/i.test(name) });
       continue;
     }
+    // Prescription par semaine : « Back Squat S1 5x5 @ 70% · S2 5x5 @ 75% · S3-4 5x3 @ 80% (repos 3 min) »
+    const WK = /S(\d+)(?:\s*-\s*S?(\d+))?\s*:?\s*(\d+)\s*[x×X*]\s*(\d+(?:\s*-\s*\d+)?)(?:\s*@\s*([\d.,]+)\s*(%|kg|lbs?)?)?/g;
+    const first = line.search(/\bS\d+(?:\s*-\s*S?\d+)?\s*:?\s*\d+\s*[x×X*]/);
+    if (first > 0) {
+      const paren = line.indexOf('(', first);
+      const spec = paren > 0 ? line.slice(first, paren) : line.slice(first);
+      const note = paren > 0 ? line.slice(paren).replace(/^\(|\)$/g, '').trim() : '';
+      const weeks = {}; let mm2;
+      while ((mm2 = WK.exec(spec))) {
+        const a = +mm2[1], b = mm2[2] ? +mm2[2] : a;
+        for (let k = a; k <= b; k++) weeks[k] = { sets: +mm2[3], reps: mm2[4].replace(/\s/g, ''),
+          pct: mm2[6] === '%' ? num(mm2[5]) : null, weight: mm2[5] && mm2[6] !== '%' ? num(mm2[5]) : null };
+      }
+      if (!cur) { cur = { id: uid(), name: 'Séance ' + (out.length + 1), weekday: null, exercises: [] }; out.push(cur); }
+      const w1 = weeks[Math.min(...Object.keys(weeks).map(Number))];
+      cur.exercises.push({ name: line.slice(0, first).replace(/[\s:–-]+$/, '').trim(), sets: w1.sets, reps: w1.reps, pct: w1.pct, weight: w1.weight,
+        weeks, note, rest: parseRest(note), url });
+      continue;
+    }
     const m = line.match(/^(.*?)[\s:–-]+(\d+)\s*[x×X*]\s*(\d+(?:\s*[-–à]\s*\d+)?)(.*)$/);
     if (m && m[1].replace(/[#\s]/g, '')) {
       if (!cur) { cur = { id: uid(), name: 'Séance ' + (out.length + 1), weekday: null, exercises: [] }; out.push(cur); }
       let rest = m[4] || '';
-      const wm = rest.match(/@\s*([\d.,]+)/);
-      const note = rest.replace(/@\s*[\d.,]+\s*(kg|lbs?|livres)?/i, '').replace(/^\s*(reps?|rép\.?|répétitions)\b/i, '')
+      const wm = rest.match(/@\s*([\d.,]+)\s*(%)?/);
+      const note = rest.replace(/@\s*[\d.,]+\s*(%|kg|lbs?|livres)?/i, '').replace(/^\s*(reps?|rép\.?|répétitions)\b/i, '')
         .replace(/[()[\]]/g, '').replace(/^[\s,;–-]+/, '').trim();
-      cur.exercises.push({ name: m[1].replace(/[:–-]+$/, '').trim(), sets: parseInt(m[2]), reps: m[3].replace(/\s/g, '').replace('à', '-').replace('–', '-'), weight: wm ? num(wm[1]) : null, note, rest: parseRest(note), url });
+      cur.exercises.push({ name: m[1].replace(/[:–-]+$/, '').trim(), sets: parseInt(m[2]), reps: m[3].replace(/\s/g, '').replace('à', '-').replace('–', '-'), weight: wm && !wm[2] ? num(wm[1]) : null, pct: wm && wm[2] ? num(wm[1]) : null, note, rest: parseRest(note), url });
     } else {
       const full = line.replace(/^#+\s*/, '').replace(/:\s*$/, '').trim();
       const weekday = dayFromText(full);
@@ -183,6 +203,7 @@ const AI_PROMPT = `Convertis mon programme d'entraînement dans ce format exact,
 Nom de l'exercice 4x8
 Nom de l'exercice 3x10-12 @ 40 (repos 90 s, note optionnelle)
 
+Charges en % du 1RM, différentes chaque semaine : "Back Squat S1 5x5 @ 70% · S2 5x5 @ 75% · S3-4 5x3 @ 80% (repos 3 min)". Un seul % pour tout le bloc : "Bench Press 5x5 @ 75%".
 Échauffement : lignes qui commencent par "~", ex. "~ Treadmill 5 min" ou "~ Mobility (squat x10, inchworm x5)".
 Lien vidéo optionnel : ajoute une URL YouTube à la fin de la ligne.
 
@@ -243,6 +264,23 @@ function detailsBlock(key, name, url, extra) {
     ${open ? `<div class="details">${extra || ''}<a class="btn small" href="${esc(videoUrl(name, url))}" target="_blank" rel="noopener">▶︎ ${url ? 'Voir la vidéo' : 'Vidéos sur YouTube'}</a></div>` : ''}`;
 }
 
+function specFor(e, week) {
+  if (e.weeks && Object.keys(e.weeks).length) {
+    const ks = Object.keys(e.weeks).map(Number).sort((a, b) => a - b);
+    const k = ks.filter(k => k <= (week || 1)).pop() ?? ks[0];
+    return { ...e.weeks[k], week: k };
+  }
+  return { sets: e.sets, reps: e.reps, pct: e.pct ?? null, weight: e.weight ?? null };
+}
+const specStr = sp => `${sp.sets}×${sp.reps}${sp.pct ? ` @ ${fmt(sp.pct)} %` : sp.weight ? ` @ ${fmt(sp.weight)}` : ''}`;
+function weekOf(block, date) { return block ? Math.min(block.weeks, Math.max(1, Math.floor(daysBetween(block.start, date) / 7) + 1)) : null; }
+// 1RM de référence : celui du profil, sinon le meilleur 1RM estimé des 3 dernières séances
+function refMax(name) {
+  const m = maxFor(name); if (m) return { value: m.value, src: 'profil' };
+  const s = exerciseSessions(name).slice(-3); const v = Math.max(0, ...s.map(x => x.best));
+  return v ? { value: v, src: 'estimé' } : null;
+}
+
 // ---------- Séance en cours
 function startWorkout(sessionRef, date) {
   if (state.current && !confirm('Une séance est déjà en cours. La remplacer ?')) return;
@@ -250,21 +288,28 @@ function startWorkout(sessionRef, date) {
   state.current = {
     id: uid(), name: s.name, date: date || today(), startedAt: Date.now(),
     blockId: sessionRef ? sessionRef.blockId : null, sessionId: sessionRef ? sessionRef.id : null,
-    exercises: s.exercises.map(e => newExercise(e)),
+    week: sessionRef ? weekOf(state.blocks.find(b => b.id === sessionRef.blockId), date || today()) : null,
+    exercises: s.exercises.map(e => newExercise(e, sessionRef ? weekOf(state.blocks.find(b => b.id === sessionRef.blockId), date || today()) : null)),
     warmup: (s.warmup || []).map(w => ({ ...w, done: false, speed: null, duration: w.minutes }))
   };
   save(); ui.tab = 'jour'; ui.details.clear(); render(); window.scrollTo(0, 0);
 }
-function newExercise(e) {
-  const last = lastPerf(e.name);
-  const n = e.sets || (last ? last.sets.length : 3);
-  return { name: e.name, target: e.sets ? `${e.sets}×${e.reps}` : '', reps: e.reps || '', tw: e.weight ?? null, note: e.note || '', url: e.url || null, rest: e.rest ?? parseRest(e.note),
+function newExercise(e, week) {
+  const last = lastPerf(e.name); const sp = specFor(e, week);
+  const n = sp.sets || (last ? last.sets.length : 3);
+  return { name: e.name, target: sp.sets ? `${sp.sets}×${sp.reps}` : '', reps: sp.reps || '', tw: sp.weight ?? null, pct: sp.pct ?? null, week: e.weeks ? sp.week : null, note: e.note || '', url: e.url || null, rest: e.rest ?? parseRest(e.note),
     sets: Array.from({ length: n }, () => ({ weight: null, reps: null, done: false })) };
+}
+function suggested(ex) {
+  if (!ex.pct) return null;
+  const m = refMax(ex.name); if (!m) return null;
+  return { weight: round25(m.value * ex.pct / 100), src: m.src, max: m.value };
 }
 function placeholders(ex, j) {
   const last = lastPerf(ex.name);
   const ls = last ? (last.sets[j] || last.sets[last.sets.length - 1]) : null;
-  const w = ls ? ls.weight : ex.tw;
+  const sug = suggested(ex);
+  const w = sug ? sug.weight : ls ? ls.weight : ex.tw;
   const r = parseInt(ex.reps) || (ls ? ls.reps : null);
   return { w, r };
 }
@@ -310,7 +355,7 @@ function renderTimer() {
 function render() {
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === ui.tab));
   const v = { jour: state.current ? viewWorkout : viewToday, calendrier: viewCalendar, progres: ui.exo ? viewExercise : viewProgress,
-    historique: viewHistory, programme: viewProgramme }[ui.tab];
+    historique: viewHistory, programme: viewProgramme, profil: viewProfil }[ui.tab];
   $('#main').innerHTML = v();
   renderTimer();
 }
@@ -374,8 +419,11 @@ function viewWorkout() {
     const last = lastPerf(ex.name); const best = bestE1(ex.name);
     const todayBest = Math.max(0, ...ex.sets.filter(s => s.done).map(s => e1rm(s.weight || 0, s.reps || 0)));
     h += `<div class="card" id="ex-${i}">
-      <div class="ex-head"><h3>${esc(ex.name)}</h3><span class="row">${ex.target ? `<span class="pill">${esc(ex.target)}${ex.tw ? ' @ ' + fmt(ex.tw) : ''}</span>` : ''}${ex.rest ? `<span class="pill">⏱️ ${fmtRest(ex.rest)}</span>` : ''}</span></div>
+      <div class="ex-head"><h3>${esc(ex.name)}</h3><span class="row">${ex.target ? `<span class="pill">${ex.week ? `S${ex.week} · ` : ''}${esc(ex.target)}${ex.pct ? ` @ ${fmt(ex.pct)} %` : ex.tw ? ' @ ' + fmt(ex.tw) : ''}</span>` : ''}${ex.rest ? `<span class="pill">⏱️ ${fmtRest(ex.rest)}</span>` : ''}</span></div>
       ${(() => { const n = ex.rest ? ex.note.replace(/repos\s*:?\s*\d+\s*(:\s*\d+|min\s*\d*|mn|m|'|s|sec|secondes?|")?/i, '').replace(/^[\s,;–-]+|[\s,;–-]+$/g, '') : ex.note; return n ? `<p class="muted small">${esc(n)}</p>` : ''; })()}
+      ${ex.pct ? (() => { const sg = suggested(ex); return sg
+        ? `<div class="sug">Suggéré : <b>${fmt(sg.weight)} ${u}</b> <span class="muted small">(${fmt(ex.pct)} % de ${fmt(round25(sg.max))} ${u}, 1RM ${sg.src})</span></div>`
+        : `<div class="sug"><span class="muted small">Entre ton 1RM dans </span><button class="btn ghost small" data-action="goto" data-tab="profil" style="padding:0">Profil</button><span class="muted small"> pour voir le poids suggéré.</span></div>`; })() : ''}
       <div class="last">${last ? `Dernière fois (${fmtDate(last.date)}) : ${setsStr(last.sets)}` : 'Première fois 🎉'}</div>
       <div class="e1">${best ? `1RM estimé record : ${fmt(round25(best))} ${u}` : ''}${todayBest ? `${best ? ' · ' : ''}aujourd'hui : <b>${fmt(round25(todayBest))} ${u}</b>${todayBest > best + 0.01 && best ? ' 🔥' : ''}` : ''}</div>
       <table class="sets"><tr><th>#</th><th>Poids (${u})</th><th>Reps</th><th></th></tr>
@@ -424,7 +472,8 @@ function viewCalendar() {
   if (sch) {
     h += `<p class="muted small">${esc(sch.block.name)} · semaine ${sch.week}/${sch.block.weeks}</p>`;
     h += sessionCard(sch, d, d === t);
-    h += `<div class="card"><table class="tbl">${sch.session.exercises.map(e => { const l = lastPerf(e.name); return `<tr><td>${esc(e.name)}</td><td>${e.sets}×${esc(e.reps)}</td><td class="muted">${l ? fmt(l.top) + ' ' + state.unit : ''}</td></tr>`; }).join('')}</table></div>`;
+    h += `<div class="card"><table class="tbl">${sch.session.exercises.map(e => { const sp = specFor(e, sch.week); const sg = sp.pct ? suggested({ name: e.name, pct: sp.pct }) : null; const l = lastPerf(e.name);
+      return `<tr><td>${esc(e.name)}</td><td>${esc(specStr(sp))}</td><td class="muted">${sg ? fmt(sg.weight) + ' ' + state.unit : l ? fmt(l.top) + ' ' + state.unit : ''}</td></tr>`; }).join('')}</table></div>`;
   } else if (!done.length) h += `<p class="muted">Rien de prévu.</p>`;
   for (const w of done) h += workoutCard(w, true);
   return h;
@@ -577,7 +626,7 @@ function viewProgramme() {
           <div style="width:110px"><label>Semaines</label><input type="number" inputmode="numeric" min="1" max="52" data-bf="weeks" data-block="${b.id}" value="${b.weeks}"></div>
         </div>
         <p class="muted small">Du ${fmtDate(b.start)} au ${fmtDate(blockEnd(b))}</p>
-        ${b.sessions.map(s => `<div class="list-item"><div class="grow"><b>${esc(s.name)}</b><br><span class="muted small">${s.exercises.map(e => `${esc(e.name)} ${e.sets}×${esc(e.reps)}`).join(' · ')}</span></div>
+        ${b.sessions.map(s => `<div class="list-item"><div class="grow"><b>${esc(s.name)}</b><br><span class="muted small">${s.exercises.map(e => `${esc(e.name)} ${e.weeks ? `S1–S${Math.max(...Object.keys(e.weeks).map(Number))} (${esc(specStr(specFor(e, 1)))}…)` : esc(specStr(e))}`).join(' · ')}</span></div>
           <select style="width:120px;margin-left:8px" data-sf="weekday" data-block="${b.id}" data-session="${s.id}">
             <option value="">—</option>${DAYS.map((d, i) => `<option value="${i}" ${s.weekday === i ? 'selected' : ''}>${d}</option>`).join('')}
           </select></div>`).join('')}
@@ -606,9 +655,30 @@ Soulevé de terre roumain 3x8</pre>
         <div style="width:110px"><label>Semaines</label><input id="imp-weeks" type="number" inputmode="numeric" value="4" min="1" max="52"></div></div>
       <button class="btn primary block" data-action="import">Créer le bloc</button>
     </div>
+    <p class="muted small" style="text-align:center">Tes 1RM, réglages et sauvegardes sont dans l'onglet Profil.</p>`;
+  return h;
+}
+
+function viewProfil() {
+  const u = state.unit;
+  // Exercices avec un % prescrit dans un bloc + ceux déjà dans le profil
+  const names = new Map();
+  for (const b of [...state.blocks].sort((a, b) => b.start.localeCompare(a.start))) for (const se of b.sessions) for (const e of se.exercises)
+    if (e.pct || (e.weeks && Object.values(e.weeks).some(w => w.pct))) names.set(norm(e.name), e.name);
+  for (const [k, m] of Object.entries(state.profile.maxes)) if (!names.has(k)) names.set(k, m.name);
+  let h = `<h1>Profil</h1><h2>Mes 1RM</h2>
+    <div class="card"><p class="small muted">Entre ton 1RM (ou un 1RM estimé) pour chaque mouvement. L'app s'en sert pour suggérer les poids des exercices en % du programme.</p>`;
+  if (!names.size) h += `<p class="muted small">Aucun exercice en % dans tes blocs pour l'instant. Tu peux en ajouter un ci-dessous.</p>`;
+  for (const [k, name] of names) {
+    const m = state.profile.maxes[k]; const s = exerciseSessions(name).slice(-3); const est = Math.max(0, ...s.map(x => x.best));
+    h += `<div class="list-item" style="flex-wrap:wrap"><div class="grow"><b>${esc(name)}</b><br><span class="muted small">${m && m.date ? `mis à jour le ${fmtDate(m.date)}` : 'pas encore entré'}</span>
+        ${est ? `<br><span class="small">1RM estimé récent : <b>${fmt(round25(est))} ${u}</b></span> ${!m || Math.abs(m.value - round25(est)) > 0.1 ? `<button class="btn ghost small" data-action="use-est" data-name="${esc(name)}" data-v="${round25(est)}" style="padding:0 4px">Utiliser</button>` : ''}` : ''}</div>
+      <div style="width:120px"><input inputmode="decimal" data-max="${esc(name)}" value="${m && m.value ? fmt(m.value) : ''}" placeholder="1RM (${u})"></div></div>`;
+  }
+  h += `<div class="row" style="margin-top:10px"><input id="new-max-name" placeholder="Autre exercice (ex. Front Squat)" class="grow"><button class="btn small" data-action="add-max">Ajouter</button></div></div>
     <h2>Réglages</h2>
     <div class="card">
-      <div class="row"><div class="grow"><label>Unité</label><select id="set-unit"><option value="kg" ${state.unit === 'kg' ? 'selected' : ''}>kg</option><option value="lb" ${state.unit === 'lb' ? 'selected' : ''}>lb</option></select></div>
+      <div class="row"><div class="grow"><label>Unité</label><select id="set-unit"><option value="kg" ${u === 'kg' ? 'selected' : ''}>kg</option><option value="lb" ${u === 'lb' ? 'selected' : ''}>lb</option></select></div>
       <div class="grow"><label>Repos par défaut (s)</label><input id="set-rest" type="number" inputmode="numeric" value="${state.rest}"></div></div>
     </div>
     <h2>Sauvegarde</h2>
@@ -619,6 +689,12 @@ Soulevé de terre roumain 3x8</pre>
     </div>
     <p class="muted small" style="text-align:center">Muscu · ${state.workouts.length} séances enregistrées</p>`;
   return h;
+}
+function setMax(name, value) {
+  const k = norm(name);
+  if (value == null || value <= 0) delete state.profile.maxes[k];
+  else state.profile.maxes[k] = { name, value, date: today() };
+  save();
 }
 
 // ---------- Interactions
@@ -641,6 +717,8 @@ document.addEventListener('click', async e => {
       if (!w.done && w.cardio && w.speed == null) { const l = lastWarmup(w.name); if (l) w.speed = l.speed; }
       w.done = !w.done; save(); render(); break;
     }
+    case 'use-est': setMax(d.name, num(d.v)); toast(`1RM ${d.name} : ${fmt(num(d.v))} ${state.unit}`); render(); break;
+    case 'add-max': { const n = $('#new-max-name').value.trim(); if (n) { state.profile.maxes[norm(n)] = { name: n, value: 0, date: null }; save(); render(); } break; }
     case 'details': ui.details.has(d.key) ? ui.details.delete(d.key) : ui.details.add(d.key); render(); break;
     case 'check': {
       const ex = c.exercises[d.ex]; const s = ex.sets[d.set];
@@ -706,6 +784,7 @@ document.addEventListener('click', async e => {
 
 document.addEventListener('input', e => {
   const t = e.target; const c = state.current;
+  if (t.dataset.max != null) { setMax(t.dataset.max, num(t.value)); return; }
   if (t.dataset.wu != null && c) { c.warmup[t.dataset.wu][t.dataset.f] = num(t.value); save(); return; }
   if (t.dataset.f && c) {
     const s = c.exercises[t.dataset.ex].sets[t.dataset.set];
@@ -730,7 +809,7 @@ document.addEventListener('change', async e => {
       const j = JSON.parse(await t.files[0].text());
       if (!Array.isArray(j.workouts) || !Array.isArray(j.blocks)) throw new Error();
       if (!confirm(`Restaurer ${j.workouts.length} séances et ${j.blocks.length} blocs ? Les données actuelles seront remplacées.`)) return;
-      state = Object.assign({}, DEFAULT, { blocks: j.blocks, workouts: j.workouts, unit: j.unit || 'kg', rest: j.rest || 90 });
+      state = Object.assign({}, DEFAULT, { blocks: j.blocks, workouts: j.workouts, unit: j.unit || 'kg', rest: j.rest || 90, profile: j.profile || { maxes: {} } });
       save(); toast('Sauvegarde restaurée ✓'); render();
     } catch { toast('Fichier de sauvegarde invalide.'); }
   }
