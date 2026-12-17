@@ -1,0 +1,48 @@
+nom: Bloc 1 - Force & vitesse
+debut: 2027-01-04
+semaines: 6
+
+# Lundi - Squat
+~ Ballistic Warm-up (jumping jacks, high knees, butt kicks, A-skips, carioca, leg swings : 2 x 15 m chacun)
+~ Treadmill 5 min
+~ Mobility (bodyweight squat x10, Cossack squat x6/côté, world's greatest stretch x5/côté, glute bridge x10)
+Box Jump 4x3 (hauteur max, reset complet, repos 90 s)
+Back Squat S1 5x5 @ 70% · S2 5x5 @ 75% · S3 5x3 @ 80% · S4 5x3 @ 85% · S5 4x2 @ 90% · S6 3x3 @ 70% (repos 3 min)
+Romanian Deadlift 3x6 (S6 : -30 % de charge, repos 2 min)
+Walking Lunge 3x8 (par jambe, S6 : -30 % de charge, repos 90 s)
+Weighted Pull-up 4x5 (S6 : -30 % de charge, repos 2 min)
+Pallof Press 3x10 (par côté, repos 45 s)
+
+# Mardi - Bench
+~ Ballistic Warm-up (arm circles, high knees, butt kicks, A-skips, carioca : 2 x 15 m chacun)
+~ Treadmill 5 min
+~ Mobility (scap push-up x10, band pull-apart x15, thoracic open book x6/côté, push-up x10)
+Med Ball Chest Pass 4x4 (explosif, repos 60 s)
+Bench Press S1 5x5 @ 70% · S2 5x5 @ 75% · S3 5x3 @ 80% · S4 5x3 @ 85% · S5 4x2 @ 90% · S6 3x3 @ 70% (repos 3 min)
+Pendlay Row 4x6 (S6 : -30 % de charge, repos 2 min)
+Incline Dumbbell Press 3x8 (S6 : -30 % de charge, repos 90 s)
+Face Pull 3x15 (repos 45 s)
+Farmer's Carry 3x30 (30 m, lourd, S6 : -30 % de charge, repos 90 s)
+
+# Jeudi - Power Clean
+~ Ballistic Warm-up (skips, high knees, lateral shuffle, carioca, leg swings : 2 x 15 m chacun)
+~ Treadmill 5 min
+~ Mobility (hip 90/90 x5/côté, inchworm x5, spiderman lunge + rotation x5/côté, ankle rocks x10/côté)
+Broad Jump 4x3 (repos 90 s)
+Power Clean S1 6x3 @ 65% · S2 6x3 @ 70% · S3 6x2 @ 75% · S4 6x2 @ 80% · S5 5x1 @ 85% · S6 4x2 @ 65% (vitesse avant tout, repos 2:30)
+Bulgarian Split Squat 3x6 (par jambe, S6 : -30 % de charge, repos 90 s)
+Nordic Hamstring Curl 3x4 (S6 : 2 séries, repos 90 s)
+Single-arm Dumbbell Row 3x8 (par bras, S6 : -30 % de charge, repos 60 s)
+Hanging Leg Raise 3x10 (repos 60 s)
+
+# Vendredi - Overhead Press
+~ Ballistic Warm-up (jumping jacks, arm circles, high knees, A-skips, carioca : 2 x 15 m chacun)
+~ Treadmill 5 min
+~ Mobility (wall slides x10, band dislocates x10, cat-cow x8, reverse lunge + overhead reach x5/côté)
+Med Ball Rotational Throw 3x5 (par côté, repos 60 s)
+Overhead Press S1 5x5 @ 70% · S2 5x5 @ 75% · S3 5x3 @ 80% · S4 5x3 @ 85% · S5 4x2 @ 90% · S6 3x3 @ 70% (repos 3 min)
+Trap Bar Deadlift S1 4x3 @ 65% · S2 4x3 @ 70% · S3 4x3 @ 70% · S4 4x3 @ 75% · S5 3x3 @ 75% · S6 3x3 @ 60% (barre rapide, repos 2 min)
+Chin-up 3x8 (repos 90 s)
+Dips 3x8 (repos 90 s)
+Lateral Raise 3x12 (repos 45 s)
+Dead Bug 3x8 (par côté, repos 45 s)
