@@ -92,3 +92,9 @@ table.tbl th { color: var(--muted); font-weight: 500; font-size: 12px; }
 .empty { text-align: center; padding: 30px 10px; color: var(--muted); }
 code { background: var(--card2); padding: 1px 5px; border-radius: 5px; font-size: 14px; }
 pre { background: var(--card2); padding: 10px; border-radius: 10px; font-size: 13px; overflow-x: auto; white-space: pre-wrap; }
+/* Échauffement et détails */
+.wu { border-top: 1px solid var(--line); padding: 10px 0 2px; margin-top: 8px; }
+.wu.done b { color: var(--good); }
+.wu.done .chk { background: var(--good); color: #08130d; border-color: var(--good); }
+.details { background: var(--card2); border-radius: 10px; padding: 8px 10px 10px; margin-top: 2px; }
+.details .btn { display: inline-block; text-decoration: none; margin-top: 4px; }

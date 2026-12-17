@@ -40,7 +40,7 @@ function load() {
 function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
-let ui = { tab: state.current ? 'jour' : 'jour', exo: null, calMonth: today().slice(0, 7), calSel: today(), openHist: null, remote: null, blockView: null, histBlock: '' };
+let ui = { tab: state.current ? 'jour' : 'jour', exo: null, calMonth: today().slice(0, 7), calSel: today(), openHist: null, remote: null, blockView: null, histBlock: '', details: new Set() };
 
 // ---------- Blocs et planification
 const blockEnd = b => addDays(b.start, b.weeks * 7 - 1);
@@ -94,6 +94,20 @@ function parseProgram(text) {
         if (d) meta.start = d[1].length === 4 ? `${d[1]}-${pad(d[2])}-${pad(d[3])}` : `${d[3]}-${pad(d[2])}-${pad(d[1])}`; }
       continue;
     }
+    // Lien vidéo optionnel sur la ligne (YouTube ou autre)
+    let url = null; const um = line.match(/https?:\/\/[^\s)]+/);
+    if (um) { url = um[0]; line = line.replace(um[0], '').replace(/\(\s*[,;]?\s*\)/, '').replace(/,\s*\)/, ')').replace(/\(\s*,\s*/, '(').replace(/\s+/g, ' ').trim(); }
+    // Échauffement : lignes qui commencent par « ~ »
+    if (line.startsWith('~')) {
+      const t = line.slice(1).trim(); const pm = t.match(/^(.*?)\s*\((.*)\)\s*$/);
+      let name = (pm ? pm[1] : t).trim(); const note = pm ? pm[2].trim() : '';
+      const minM = (name + ' ' + note).match(/(\d+(?:[.,]\d+)?)\s*min/i);
+      name = name.replace(/\s*\d+(?:[.,]\d+)?\s*min\b/i, '').trim() || name;
+      if (!cur) { cur = { id: uid(), name: 'Séance ' + (out.length + 1), weekday: null, exercises: [] }; out.push(cur); }
+      (cur.warmup = cur.warmup || []).push({ name, note, url, minutes: minM ? num(minM[1]) : null,
+        cardio: /treadmill|tapis|bike|v[ée]lo|rameur|rower|elliptique|elliptical|run|course/i.test(name) });
+      continue;
+    }
     const m = line.match(/^(.*?)[\s:–-]+(\d+)\s*[x×X*]\s*(\d+(?:\s*[-–à]\s*\d+)?)(.*)$/);
     if (m && m[1].replace(/[#\s]/g, '')) {
       if (!cur) { cur = { id: uid(), name: 'Séance ' + (out.length + 1), weekday: null, exercises: [] }; out.push(cur); }
@@ -101,7 +115,7 @@ function parseProgram(text) {
       const wm = rest.match(/@\s*([\d.,]+)/);
       const note = rest.replace(/@\s*[\d.,]+\s*(kg|lbs?|livres)?/i, '').replace(/^\s*(reps?|rép\.?|répétitions)\b/i, '')
         .replace(/[()[\]]/g, '').replace(/^[\s,;–-]+/, '').trim();
-      cur.exercises.push({ name: m[1].replace(/[:–-]+$/, '').trim(), sets: parseInt(m[2]), reps: m[3].replace(/\s/g, '').replace('à', '-').replace('–', '-'), weight: wm ? num(wm[1]) : null, note, rest: parseRest(note) });
+      cur.exercises.push({ name: m[1].replace(/[:–-]+$/, '').trim(), sets: parseInt(m[2]), reps: m[3].replace(/\s/g, '').replace('à', '-').replace('–', '-'), weight: wm ? num(wm[1]) : null, note, rest: parseRest(note), url });
     } else {
       const full = line.replace(/^#+\s*/, '').replace(/:\s*$/, '').trim();
       const weekday = dayFromText(full);
@@ -111,7 +125,7 @@ function parseProgram(text) {
       out.push(cur);
     }
   }
-  const res = out.filter(s => s.exercises.length); res.meta = meta;
+  const res = out.filter(s => s.exercises.length || (s.warmup && s.warmup.length)); res.meta = meta;
   return res;
 }
 // Début par défaut d'un nouveau bloc : le lendemain de la fin du dernier bloc, sinon lundi prochain
@@ -169,6 +183,9 @@ const AI_PROMPT = `Convertis mon programme d'entraînement dans ce format exact,
 Nom de l'exercice 4x8
 Nom de l'exercice 3x10-12 @ 40 (repos 90 s, note optionnelle)
 
+Échauffement : lignes qui commencent par "~", ex. "~ Treadmill 5 min" ou "~ Mobility (squat x10, inchworm x5)".
+Lien vidéo optionnel : ajoute une URL YouTube à la fin de la ligne.
+
 Règles : une ligne "# Jour - Nom" par séance (jour de la semaine en français), puis une ligne par exercice avec séries x répétitions. "@ 40" = poids de départ en kg (optionnel). Parenthèses = note ; écris le temps de repos sous la forme « repos 90 s » ou « repos 2 min » pour régler le minuteur.
 
 Mon programme :
@@ -211,6 +228,21 @@ function allExercises() {
 }
 const setsStr = sets => sets.map(s => `${fmt(s.weight)}×${s.reps}`).join(' · ');
 
+function lastWarmup(name) {
+  const k = norm(name);
+  for (let i = state.workouts.length - 1; i >= 0; i--) {
+    const w = (state.workouts[i].warmup || []).find(x => norm(x.name) === k && x.speed != null);
+    if (w) return { ...w, date: state.workouts[i].date };
+  }
+  return null;
+}
+const videoUrl = (name, url) => url || `https://www.youtube.com/results?search_query=${encodeURIComponent(name + ' how to')}`;
+function detailsBlock(key, name, url, extra) {
+  const open = ui.details.has(key);
+  return `<button class="btn ghost small" data-action="details" data-key="${key}" style="padding-left:0">${open ? 'Moins de détails ▴' : 'Plus de détails ▾'}</button>
+    ${open ? `<div class="details">${extra || ''}<a class="btn small" href="${esc(videoUrl(name, url))}" target="_blank" rel="noopener">▶︎ ${url ? 'Voir la vidéo' : 'Vidéos sur YouTube'}</a></div>` : ''}`;
+}
+
 // ---------- Séance en cours
 function startWorkout(sessionRef, date) {
   if (state.current && !confirm('Une séance est déjà en cours. La remplacer ?')) return;
@@ -218,14 +250,15 @@ function startWorkout(sessionRef, date) {
   state.current = {
     id: uid(), name: s.name, date: date || today(), startedAt: Date.now(),
     blockId: sessionRef ? sessionRef.blockId : null, sessionId: sessionRef ? sessionRef.id : null,
-    exercises: s.exercises.map(e => newExercise(e))
+    exercises: s.exercises.map(e => newExercise(e)),
+    warmup: (s.warmup || []).map(w => ({ ...w, done: false, speed: null, duration: w.minutes }))
   };
-  save(); ui.tab = 'jour'; render(); window.scrollTo(0, 0);
+  save(); ui.tab = 'jour'; ui.details.clear(); render(); window.scrollTo(0, 0);
 }
 function newExercise(e) {
   const last = lastPerf(e.name);
   const n = e.sets || (last ? last.sets.length : 3);
-  return { name: e.name, target: e.sets ? `${e.sets}×${e.reps}` : '', reps: e.reps || '', tw: e.weight ?? null, note: e.note || '', rest: e.rest ?? parseRest(e.note),
+  return { name: e.name, target: e.sets ? `${e.sets}×${e.reps}` : '', reps: e.reps || '', tw: e.weight ?? null, note: e.note || '', url: e.url || null, rest: e.rest ?? parseRest(e.note),
     sets: Array.from({ length: n }, () => ({ weight: null, reps: null, done: false })) };
 }
 function placeholders(ex, j) {
@@ -251,7 +284,8 @@ function finishWorkout() {
     return prev > 0 && now > prev + 0.01;
   }).map(e => e.name);
   state.workouts.push({ id: c.id, name: c.name, date: c.date, startedAt: c.startedAt, duration: Math.round((Date.now() - c.startedAt) / 60000),
-    blockId: c.blockId, sessionId: c.sessionId, exercises });
+    blockId: c.blockId, sessionId: c.sessionId, exercises,
+    warmup: (c.warmup || []).filter(w => w.done || w.speed != null).map(w => ({ name: w.name, speed: w.speed, duration: w.duration })) });
   state.workouts.sort((a, b) => a.date.localeCompare(b.date) || (a.startedAt || 0) - (b.startedAt || 0));
   state.current = null; state.timerEnd = null; save();
   ui.tab = 'historique'; ui.openHist = c.id; render(); window.scrollTo(0, 0);
@@ -319,6 +353,23 @@ function viewWorkout() {
   const c = state.current; const u = state.unit;
   let h = `<div class="row between"><h1 style="margin-bottom:0">${esc(c.name)}</h1></div>
     <p class="muted small">${fmtDate(c.date, { weekday: 'long', day: 'numeric', month: 'long' })} · commencée à ${new Date(c.startedAt).toLocaleTimeString('fr-CA', { hour: '2-digit', minute: '2-digit' })}</p>`;
+  if (c.warmup && c.warmup.length) {
+    const nd = c.warmup.filter(w => w.done).length;
+    h += `<div class="card"><div class="row between"><h3>🔥 Échauffement</h3><span class="pill ${nd === c.warmup.length ? 'good' : ''}">${nd}/${c.warmup.length}</span></div>`;
+    c.warmup.forEach((w, k) => {
+      const last = w.cardio ? lastWarmup(w.name) : null;
+      h += `<div class="wu ${w.done ? 'done' : ''}">
+        <div class="row between"><div class="grow"><b>${k + 1}. ${esc(w.name)}</b>${w.minutes && !w.cardio ? ` <span class="muted small">${fmt(w.minutes)} min</span>` : ''}
+          ${w.note ? `<br><span class="muted small">${esc(w.note)}</span>` : ''}</div>
+          <button class="chk" data-action="wu-check" data-k="${k}">✓</button></div>
+        ${w.cardio ? `<div class="row"><div class="grow"><label>Vitesse (km/h)</label><input inputmode="decimal" data-wu="${k}" data-f="speed" value="${fmt(w.speed)}" placeholder="${last ? fmt(last.speed) : ''}"></div>
+          <div class="grow"><label>Durée (min)</label><input inputmode="decimal" data-wu="${k}" data-f="duration" value="${fmt(w.duration)}"></div></div>
+          ${last ? `<div class="last">Dernière fois (${fmtDate(last.date)}) : ${fmt(last.speed)} km/h${last.duration ? ` · ${fmt(last.duration)} min` : ''}</div>` : ''}` : ''}
+        ${detailsBlock('wu-' + k, w.name, w.url)}
+      </div>`;
+    });
+    h += `</div>`;
+  }
   c.exercises.forEach((ex, i) => {
     const last = lastPerf(ex.name); const best = bestE1(ex.name);
     const todayBest = Math.max(0, ...ex.sets.filter(s => s.done).map(s => e1rm(s.weight || 0, s.reps || 0)));
@@ -337,7 +388,11 @@ function viewWorkout() {
       <div class="row between" style="margin-top:6px">
         <div class="row"><button class="btn ghost" data-action="add-set" data-ex="${i}">+ Série</button><button class="btn ghost" data-action="del-set" data-ex="${i}">− Série</button></div>
         <button class="btn ghost" data-action="del-ex" data-ex="${i}" style="color:var(--muted)">Retirer</button>
-      </div></div>`;
+      </div>
+      ${detailsBlock('ex-' + i, ex.name, ex.url, (() => {
+        const hist = exerciseSessions(ex.name).slice(-3).reverse();
+        return (ex.note ? `<p class="small">${esc(ex.note)}</p>` : '') + (hist.length ? `<p class="small muted">${hist.map(x => `${fmtDate(x.date)} : ${setsStr(x.sets)}`).join('<br>')}</p>` : '');
+      })())}</div>`;
   });
   h += `<button class="btn block" data-action="add-ex">+ Ajouter un exercice</button>
     <button class="btn primary block" data-action="finish" style="margin-top:18px">Terminer la séance</button>
@@ -379,6 +434,7 @@ function workoutCard(w, open) {
   return `<div class="card"><div class="row between" data-action="hist-toggle" data-id="${w.id}">
     <div><h3>${esc(w.name)}</h3><span class="muted small">${fmtDate(w.date, { weekday: 'long', day: 'numeric', month: 'long' })}${w.duration ? ` · ${w.duration} min` : ''}</span></div>
     <span class="muted">${open ? '▾' : '▸'}</span></div>
+    ${open && w.warmup && w.warmup.some(x => x.speed != null) ? `<p class="small muted" style="margin-top:8px">Échauffement : ${w.warmup.filter(x => x.speed != null).map(x => `${esc(x.name)} ${fmt(x.speed)} km/h${x.duration ? ` · ${fmt(x.duration)} min` : ''}`).join(', ')}</p>` : ''}
     ${open ? `<table class="tbl" style="margin-top:8px">${w.exercises.map(e => `<tr><td><b>${esc(e.name)}</b><br><span class="muted small">${setsStr(e.sets)}</span></td>
       <td class="small" style="text-align:right">${fmt(round25(Math.max(...e.sets.map(s => e1rm(s.weight, s.reps)))))}<br><span class="muted">1RM est.</span></td></tr>`).join('')}</table>
       <div class="row between"><span></span><button class="btn danger small" data-action="del-workout" data-id="${w.id}">Supprimer</button></div>` : ''}
@@ -580,6 +636,12 @@ document.addEventListener('click', async e => {
     case 'goto': ui.tab = d.tab; render(); break;
     case 'start': { const s = findSession(d.block, d.session); if (s) startWorkout({ ...s, blockId: d.block }, d.date === today() || d.date < today() ? d.date : today()); break; }
     case 'start-free': startWorkout(null); break;
+    case 'wu-check': {
+      const w = c.warmup[d.k];
+      if (!w.done && w.cardio && w.speed == null) { const l = lastWarmup(w.name); if (l) w.speed = l.speed; }
+      w.done = !w.done; save(); render(); break;
+    }
+    case 'details': ui.details.has(d.key) ? ui.details.delete(d.key) : ui.details.add(d.key); render(); break;
     case 'check': {
       const ex = c.exercises[d.ex]; const s = ex.sets[d.set];
       if (!s.done) {
@@ -644,6 +706,7 @@ document.addEventListener('click', async e => {
 
 document.addEventListener('input', e => {
   const t = e.target; const c = state.current;
+  if (t.dataset.wu != null && c) { c.warmup[t.dataset.wu][t.dataset.f] = num(t.value); save(); return; }
   if (t.dataset.f && c) {
     const s = c.exercises[t.dataset.ex].sets[t.dataset.set];
     s[t.dataset.f] = t.dataset.f === 'reps' ? (parseInt(t.value) || null) : num(t.value);
