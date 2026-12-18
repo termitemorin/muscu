@@ -4,7 +4,7 @@
 // ---------- Utilitaires
 const $ = (s, el = document) => el.querySelector(s);
 const KEY = 'muscu-v1';
-const APP_VERSION = 'v6';
+const APP_VERSION = 'v7';
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36);
 const norm = s => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -87,11 +87,12 @@ function parseProgram(text) {
     let line = raw.trim().replace(/^(\d+[.)]\s+|[-*•]\s*)/, '').trim();
     if (!line || line.startsWith('//')) continue;
     // Métadonnées du bloc : « nom: … », « debut: 2027-01-04 », « semaines: 8 »
-    const mm = !cur && line.match(/^(nom|name|bloc|d[ée]but|start|semaines|weeks)\s*[:=]\s*(.+)$/i);
+    const mm = !cur && line.match(/^(nom|name|bloc|d[ée]but|start|semaines|weeks|tm|training max)\s*[:=]\s*(.+)$/i);
     if (mm) {
       const k = norm(mm[1]), v = mm[2].trim();
       if (['nom', 'name', 'bloc'].includes(k)) meta.name = v;
       else if (['semaines', 'weeks'].includes(k)) meta.weeks = parseInt(v) || null;
+      else if (['tm', 'training max'].includes(k)) meta.tm = num(v.replace('%', '')) || null;
       else { const d = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/) || v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
         if (d) meta.start = d[1].length === 4 ? `${d[1]}-${pad(d[2])}-${pad(d[3])}` : `${d[3]}-${pad(d[2])}-${pad(d[1])}`; }
       continue;
@@ -186,11 +187,11 @@ function importBlock(sessions, opts) {
   if (existing) {
     // Mise à jour d'un bloc déjà importé : on garde son id (et l'historique lié) et les ids des séances de même nom
     for (const s of sessions) { const old = existing.sessions.find(o => norm(o.name) === norm(s.name)); if (old) s.id = old.id; }
-    Object.assign(existing, { name: m.name || existing.name, start: m.start || existing.start, weeks: m.weeks || existing.weeks, sessions, sha: opts.sha });
+    Object.assign(existing, { name: m.name || existing.name, start: m.start || existing.start, weeks: m.weeks || existing.weeks, tm: m.tm || null, sessions, sha: opts.sha });
     save(); return existing;
   }
   const b = { id: uid(), name: opts.name || m.name || `Bloc ${state.blocks.length + 1}`, start: opts.start || m.start || defaultStart(),
-    weeks: Math.max(1, opts.weeks || m.weeks || 4), sessions, source: opts.source || null, sha: opts.sha || null };
+    weeks: Math.max(1, opts.weeks || m.weeks || 4), tm: m.tm || null, sessions, source: opts.source || null, sha: opts.sha || null };
   state.blocks.push(b); save(); return b;
 }
 function importedToast(sessions) {
@@ -204,6 +205,7 @@ const AI_PROMPT = `Convertis mon programme d'entraînement dans ce format exact,
 Nom de l'exercice 4x8
 Nom de l'exercice 3x10-12 @ 40 (repos 90 s, note optionnelle)
 
+Option : "tm: 90%" en tête de fichier = les % sont calculés sur un training max (90 % du 1RM).
 Charges en % du 1RM, différentes chaque semaine : "Back Squat S1 5x5 @ 70% · S2 5x5 @ 75% · S3-4 5x3 @ 80% (repos 3 min)". Un seul % pour tout le bloc : "Bench Press 5x5 @ 75%".
 Échauffement : lignes qui commencent par "~", ex. "~ Treadmill 5 min" ou "~ Mobility (squat x10, inchworm x5)".
 Lien vidéo optionnel : ajoute une URL YouTube à la fin de la ligne.
@@ -290,21 +292,22 @@ function startWorkout(sessionRef, date) {
     id: uid(), name: s.name, date: date || today(), startedAt: Date.now(),
     blockId: sessionRef ? sessionRef.blockId : null, sessionId: sessionRef ? sessionRef.id : null,
     week: sessionRef ? weekOf(state.blocks.find(b => b.id === sessionRef.blockId), date || today()) : null,
-    exercises: s.exercises.map(e => newExercise(e, sessionRef ? weekOf(state.blocks.find(b => b.id === sessionRef.blockId), date || today()) : null)),
+    exercises: s.exercises.map(e => newExercise(e, sessionRef ? weekOf(state.blocks.find(b => b.id === sessionRef.blockId), date || today()) : null, sessionRef ? (state.blocks.find(b => b.id === sessionRef.blockId) || {}).tm : null)),
     warmup: (s.warmup || []).map(w => ({ ...w, done: false, speed: null, duration: w.minutes }))
   };
   save(); ui.tab = 'jour'; ui.details.clear(); render(); window.scrollTo(0, 0);
 }
-function newExercise(e, week) {
+function newExercise(e, week, tm) {
   const last = lastPerf(e.name); const sp = specFor(e, week);
   const n = sp.sets || (last ? last.sets.length : 3);
-  return { name: e.name, target: sp.sets ? `${sp.sets}×${sp.reps}` : '', reps: sp.reps || '', tw: sp.weight ?? null, pct: sp.pct ?? null, week: e.weeks ? sp.week : null, note: e.note || '', url: e.url || null, rest: e.rest ?? parseRest(e.note),
+  return { name: e.name, target: sp.sets ? `${sp.sets}×${sp.reps}` : '', reps: sp.reps || '', tw: sp.weight ?? null, pct: sp.pct ?? null, tm: sp.pct && tm ? tm : null, week: e.weeks ? sp.week : null, note: e.note || '', url: e.url || null, rest: e.rest ?? parseRest(e.note),
     sets: Array.from({ length: n }, () => ({ weight: null, reps: null, done: false })) };
 }
 function suggested(ex) {
   if (!ex.pct) return null;
   const m = refMax(ex.name); if (!m) return null;
-  return { weight: round25(m.value * ex.pct / 100), src: m.src, max: m.value };
+  const base = ex.tm ? m.value * ex.tm / 100 : m.value;
+  return { weight: round25(base * ex.pct / 100), src: m.src, max: m.value, base };
 }
 function placeholders(ex, j) {
   const last = lastPerf(ex.name);
@@ -420,10 +423,10 @@ function viewWorkout() {
     const last = lastPerf(ex.name); const best = bestE1(ex.name);
     const todayBest = Math.max(0, ...ex.sets.filter(s => s.done).map(s => e1rm(s.weight || 0, s.reps || 0)));
     h += `<div class="card" id="ex-${i}">
-      <div class="ex-head"><h3>${esc(ex.name)}</h3><span class="row">${ex.target ? `<span class="pill">${ex.week ? `S${ex.week} · ` : ''}${esc(ex.target)}${ex.pct ? ` @ ${fmt(ex.pct)} %` : ex.tw ? ' @ ' + fmt(ex.tw) : ''}</span>` : ''}${ex.rest ? `<span class="pill">⏱️ ${fmtRest(ex.rest)}</span>` : ''}</span></div>
+      <div class="ex-head"><h3>${esc(ex.name)}</h3><span class="row">${ex.target ? `<span class="pill">${ex.week ? `S${ex.week} · ` : ''}${esc(ex.target)}${ex.pct ? ` @ ${fmt(ex.pct)} %${ex.tm ? ' TM' : ''}` : ex.tw ? ' @ ' + fmt(ex.tw) : ''}</span>` : ''}${ex.rest ? `<span class="pill">⏱️ ${fmtRest(ex.rest)}</span>` : ''}</span></div>
       ${(() => { const n = ex.rest ? ex.note.replace(/repos\s*:?\s*\d+\s*(:\s*\d+|min\s*\d*|mn|m|'|s|sec|secondes?|")?/i, '').replace(/^[\s,;–-]+|[\s,;–-]+$/g, '') : ex.note; return n ? `<p class="muted small">${esc(n)}</p>` : ''; })()}
       ${ex.pct ? (() => { const sg = suggested(ex); return sg
-        ? `<div class="sug">Suggéré : <b>${fmt(sg.weight)} ${u}</b> <span class="muted small">(${fmt(ex.pct)} % de ${fmt(round25(sg.max))} ${u}, 1RM ${sg.src})</span></div>`
+        ? `<div class="sug">Suggéré : <b>${fmt(sg.weight)} ${u}</b> <span class="muted small">(${ex.tm ? `${fmt(ex.pct)} % du training max ${fmt(round25(sg.base))} ${u} = ${fmt(ex.tm)} % de ton 1RM ${sg.src} ${fmt(round25(sg.max))} ${u}` : `${fmt(ex.pct)} % de ${fmt(round25(sg.max))} ${u}, 1RM ${sg.src}`})</span></div>`
         : `<div class="sug"><span class="muted small">Entre ton 1RM dans </span><button class="btn ghost small" data-action="goto" data-tab="profil" style="padding:0">Profil</button><span class="muted small"> pour voir le poids suggéré.</span></div>`; })() : ''}
       <div class="last">${last ? `Dernière fois (${fmtDate(last.date)}) : ${setsStr(last.sets)}` : 'Première fois 🎉'}</div>
       <div class="e1">${best ? `1RM estimé record : ${fmt(round25(best))} ${u}` : ''}${todayBest ? `${best ? ' · ' : ''}aujourd'hui : <b>${fmt(round25(todayBest))} ${u}</b>${todayBest > best + 0.01 && best ? ' 🔥' : ''}` : ''}</div>
@@ -473,7 +476,7 @@ function viewCalendar() {
   if (sch) {
     h += `<p class="muted small">${esc(sch.block.name)} · semaine ${sch.week}/${sch.block.weeks}</p>`;
     h += sessionCard(sch, d, d === t);
-    h += `<div class="card"><table class="tbl">${sch.session.exercises.map(e => { const sp = specFor(e, sch.week); const sg = sp.pct ? suggested({ name: e.name, pct: sp.pct }) : null; const l = lastPerf(e.name);
+    h += `<div class="card"><table class="tbl">${sch.session.exercises.map(e => { const sp = specFor(e, sch.week); const sg = sp.pct ? suggested({ name: e.name, pct: sp.pct, tm: sch.block.tm }) : null; const l = lastPerf(e.name);
       return `<tr><td>${esc(e.name)}</td><td>${esc(specStr(sp))}</td><td class="muted">${sg ? fmt(sg.weight) + ' ' + state.unit : l ? fmt(l.top) + ' ' + state.unit : ''}</td></tr>`; }).join('')}</table></div>`;
   } else if (!done.length) h += `<p class="muted">Rien de prévu.</p>`;
   for (const w of done) h += workoutCard(w, true);
