@@ -4,7 +4,7 @@
 // ---------- Utilitaires
 const $ = (s, el = document) => el.querySelector(s);
 const KEY = 'muscu-v1';
-const APP_VERSION = 'v7';
+const APP_VERSION = 'v8';
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36);
 const norm = s => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
